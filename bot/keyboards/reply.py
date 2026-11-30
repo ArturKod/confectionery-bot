@@ -10,6 +10,8 @@ def get_main_menu(is_admin: bool = False) -> ReplyKeyboardMarkup:
     else:
         builder.button(text="⚙️ Панель админа")
         
-    # Делаем по 2 кнопки в ряд
-    builder.adjust(2) 
+    builder.button(text="🏠 Главное меню")
+    
+    # Настраиваем сетку: 2 кнопки в первом ряду, 1 во втором
+    builder.adjust(2, 1)
     return builder.as_markup(resize_keyboard=True)

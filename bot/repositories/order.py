@@ -4,6 +4,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from bot.models.models import Order, OrderItem, Product, OrderStatus, User
+import random
+import string
 
 class OrderRepository:
     @staticmethod
@@ -20,9 +22,12 @@ class OrderRepository:
             user.phone = phone
             session.add(user)
 
+        pickup_code = ''.join(random.choices(string.ascii_uppercase + string.digits, k=4))
+        
         # 1. Создаем сам заказ
         order = Order(
             user_id=user.id,
+            pickup_code=pickup_code,
             status=OrderStatus.NEW,
             delivery_type="pickup",
             desired_date=desired_date,

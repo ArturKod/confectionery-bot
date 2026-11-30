@@ -8,9 +8,7 @@ from bot.repositories.order import OrderRepository
 
 router = Router()
 
-# Обратите внимание: добавили F в импорты выше, 
-# а также фильтр F.text для кнопки из меню
-@router.message(or_f(Command("my_orders"), F.text == "📋 Мои заказы"))
+@router.message(or_f(Command("my_orders"), (F.text == "📋 Мои заказы")))
 async def show_my_orders(message: Message, session: AsyncSession):
     user = await UserRepository.get_by_tg_id(session, message.from_user.id)
     if not user:
@@ -27,9 +25,9 @@ async def show_my_orders(message: Message, session: AsyncSession):
     for order in orders:
         product_name = order.items[0].product.name if order.items else "Товар"
         
-        # Красиво выводим статус
         text = (
             f"📦 <b>Заказ №{order.id}</b>\n"
+            f"🔑 Код выдачи: <b>{order.pickup_code}</b>\n"
             f"Товар: {product_name}\n"
             f"Статус: <b>{order.status.value}</b>\n"
             f"Сумма: {int(order.total_price)} руб.\n"

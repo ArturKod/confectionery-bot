@@ -13,9 +13,7 @@ from bot.config import settings
 
 router = Router()
 
-# ==========================================
 # 1. УВЕДОМЛЕНИЕ О НОВОМ ЗАКАЗЕ
-# ==========================================
 async def notify_admin_new_order(bot: Bot, admin_id: int, order: Order):
     builder = InlineKeyboardBuilder()
     builder.button(text="✅ Согласовать", callback_data=f"admin_agree_{order.id}")
@@ -34,10 +32,7 @@ async def notify_admin_new_order(bot: Bot, admin_id: int, order: Order):
     )
     await bot.send_message(admin_id, text, reply_markup=builder.as_markup(), parse_mode="HTML")
 
-
-# ==========================================
-# 2. СОГЛАСОВАНИЕ ЗАКАЗА (Ввод цены и комментов)
-# ==========================================
+# 2. СОГЛАСОВАНИЕ ЗАКАЗА
 @router.callback_query(F.data.startswith("admin_agree_"))
 async def admin_start_agree(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
     if callback.from_user.id != settings.ADMIN_ID:
@@ -52,18 +47,28 @@ async def admin_start_agree(callback: CallbackQuery, state: FSMContext, session:
     await callback.answer()
 
 @router.message(AdminState.waiting_for_new_price)
-async def admin_process_price(message: Message, state: FSMContext):
+async def admin_process_price(message: Message, state: FSMContext, session: AsyncSession):
     try:
         text_clean = message.text.replace(',', '.').strip()
         price = Decimal(text_clean)
     except:
-        await message.answer("❌ Пожалуйста, введите число (например: 3500 или 3500.50)")
+        await message.answer("❌ Пожалуйста, введите число (например: 3500)")
+        return
+
+    data = await state.get_data()
+    order = await OrderRepository.get_by_id(session, data['order_id'])
+    base_price = order.total_price
+
+    if price <= 0:
+        await message.answer("❌ Цена должна быть больше нуля. Попробуйте еще раз:")
+        return
+    if price < base_price:
+        await message.answer(f"❌ Цена не может быть меньше базовой ({int(base_price)} руб.). Введите корректную сумму:")
         return
     
-    # Сохраняем как строку, чтобы Redis FSM не выдавал ошибку сериализации
     await state.update_data(new_price=str(price))
     await state.set_state(AdminState.waiting_for_admin_comment)
-    await message.answer("Введите комментарий/опции к заказу (например: 'Надпись Happy Birthday, доставка').\nИли напишите 'нет'.")
+    await message.answer("Введите комментарий/опции к заказу (например: 'Надпись Happy Birthday').\nИли напишите 'нет'.")
 
 @router.message(AdminState.waiting_for_admin_comment)
 async def admin_process_comment(message: Message, state: FSMContext, session: AsyncSession, bot: Bot):
@@ -85,9 +90,10 @@ async def admin_process_comment(message: Message, state: FSMContext, session: As
     req_text = (
         f"🤝 <b>Ваш заказ №{order.id} согласован!</b>\n\n"
         f"💰 Итоговая сумма: {int(order.total_price)} руб.\n"
-        f"📝 Детали: {comment}\n\n"
-        f"<b>Для подтверждения заказа внесите предоплату (50% или 100%):</b>\n"
-        f"📱 СБП по номеру: +7 (999) 123-45-67 (Иван И.)\n"
+        f"📝 Детали: {comment}\n"
+        f"🔑 Код выдачи: <b>{order.pickup_code}</b> (сохраните его)\n\n"
+        f"<b>Для подтверждения внесите предоплату:</b>\n"
+        f"📱 СБП: +7 (999) 123-45-67\n"
         f"💳 Карта: 2200 0000 0000 0000\n\n"
         f"<i>После оплаты нажмите кнопку ниже.</i>"
     )
@@ -97,10 +103,7 @@ async def admin_process_comment(message: Message, state: FSMContext, session: As
     
     await bot.send_message(order.user.tg_id, req_text, reply_markup=client_builder.as_markup(), parse_mode="HTML")
 
-
-# ==========================================
 # 3. КЛИЕНТ НАЖАЛ "Я ОПЛАТИЛ"
-# ==========================================
 @router.callback_query(F.data.startswith("client_paid_"))
 async def client_paid(callback: CallbackQuery, session: AsyncSession, bot: Bot):
     order_id = int(callback.data.split("_")[2])
@@ -113,7 +116,7 @@ async def client_paid(callback: CallbackQuery, session: AsyncSession, bot: Bot):
     order.status = OrderStatus.PAID
     await session.commit()
     
-    await callback.message.edit_text("⏳ Спасибо! Мы проверяем поступление средств. Ожидайте подтверждения.")
+    await callback.message.edit_text("⏳ Спасибо! Мы проверяем поступление средств. Ожидайте.")
     await callback.answer()
     
     admin_builder = InlineKeyboardBuilder()
@@ -121,14 +124,11 @@ async def client_paid(callback: CallbackQuery, session: AsyncSession, bot: Bot):
     
     await bot.send_message(
         settings.ADMIN_ID, 
-        f"💰 Клиент нажал «Я оплатил» по заказу №{order.id}.\nПроверьте банк и подтвердите.", 
+        f"💰 Клиент нажал «Я оплатил» по заказу №{order.id}.\nПроверьте банк.", 
         reply_markup=admin_builder.as_markup()
     )
 
-
-# ==========================================
 # 4. АДМИН ПОДТВЕРЖДАЕТ ОПЛАТУ
-# ==========================================
 @router.callback_query(F.data.startswith("admin_confirm_pay_"))
 async def admin_confirm_payment(callback: CallbackQuery, session: AsyncSession, bot: Bot):
     if callback.from_user.id != settings.ADMIN_ID:
@@ -141,15 +141,12 @@ async def admin_confirm_payment(callback: CallbackQuery, session: AsyncSession, 
     order.status = OrderStatus.COOKING
     await session.commit()
     
-    await callback.message.edit_text(f"✅ Оплата по заказу №{order_id} подтверждена. Заказ передан в производство.")
+    await callback.message.edit_text(f"✅ Оплата по заказу №{order_id} подтверждена.")
     await callback.answer()
     
-    await bot.send_message(order.user.tg_id, f"🎉 Оплата получена! Ваш заказ №{order.id} передан кондитеру. Мы сообщим, когда он будет готов.")
+    await bot.send_message(order.user.tg_id, f"🎉 Оплата получена! Заказ №{order.id} передан кондитеру.")
 
-
-# ==========================================
 # 5. ОТМЕНА АДМИНОМ
-# ==========================================
 @router.callback_query(F.data.startswith("admin_cancel_"))
 async def admin_cancel_order(callback: CallbackQuery, session: AsyncSession, bot: Bot):
     if callback.from_user.id != settings.ADMIN_ID:
@@ -160,7 +157,7 @@ async def admin_cancel_order(callback: CallbackQuery, session: AsyncSession, bot
     order = await OrderRepository.get_by_id(session, order_id)
     
     if order.status in [OrderStatus.CANCELLED, OrderStatus.COMPLETED]:
-        await callback.answer("Этот заказ уже отменен или завершен.", show_alert=True)
+        await callback.answer("Заказ уже отменен или завершен.", show_alert=True)
         return
 
     order.status = OrderStatus.CANCELLED
@@ -171,20 +168,17 @@ async def admin_cancel_order(callback: CallbackQuery, session: AsyncSession, bot
     try:
         await bot.send_message(
             order.user.tg_id, 
-            f"😔 К сожалению, ваш заказ №{order.id} был отменен. Пожалуйста, свяжитесь с нами для уточнения деталей."
+            f"😔 К сожалению, ваш заказ №{order.id} был отменен. Свяжитесь с нами."
         )
     except Exception:
         pass
     await callback.answer("Заказ отменен.")
 
-
-# ==========================================
-# 6. ПАНЕЛЬ АДМИНА (Список заказов)
-# ==========================================
-@router.message(or_f(Command("admin"), F.text == "⚙️ Панель админа"))
+# 6. ПАНЕЛЬ АДМИНА
+@router.message(or_f(Command("admin"), (F.text == "⚙️ Панель админа")))
 async def admin_panel(message: Message, session: AsyncSession):
     if message.from_user.id != settings.ADMIN_ID:
-        return # Игнорируем, если пишет не админ
+        return
 
     orders = await OrderRepository.get_all_active_orders(session)
     if not orders:
@@ -195,25 +189,17 @@ async def admin_panel(message: Message, session: AsyncSession):
     
     for order in orders:
         product_name = order.items[0].product.name if order.items else "Товар"
-        
-        # Красиво форматируем статус
-        status_text = order.status.value
-        
         text = (
-            f"<b>Заказ №{order.id}</b> (Статус: <i>{status_text}</i>)\n"
+            f"<b>Заказ №{order.id}</b> (Код: {order.pickup_code})\n"
+            f"Статус: <i>{order.status.value}</i>\n"
             f"Товар: {product_name}\n"
             f"Дата: {order.desired_date.strftime('%d.%m.%Y') if order.desired_date else 'Не указана'}"
         )
-        
         builder = InlineKeyboardBuilder()
         builder.button(text="Управлять ➡️", callback_data=f"admin_manage_{order.id}")
-        
         await message.answer(text, reply_markup=builder.as_markup(), parse_mode="HTML")
 
-
-# ==========================================
-# 7. УПРАВЛЕНИЕ КОНКРЕТНЫМ ЗАКАЗОМ
-# ==========================================
+# 7. УПРАВЛЕНИЕ ЗАКАЗОМ
 @router.callback_query(F.data.startswith("admin_manage_"))
 async def admin_manage_order(callback: CallbackQuery, session: AsyncSession):
     if callback.from_user.id != settings.ADMIN_ID:
@@ -234,6 +220,7 @@ async def admin_manage_order(callback: CallbackQuery, session: AsyncSession):
     text = (
         f"🔍 <b>Детали заказа №{order.id}</b>\n\n"
         f"Статус: <b>{order.status.value}</b>\n"
+        f"🔑 Код выдачи: <b>{order.pickup_code}</b>\n"
         f"🎂 Товар: {product_name}\n"
         f"👤 Клиент: {client_name}\n"
         f"📞 Телефон: {phone}\n"
@@ -243,8 +230,6 @@ async def admin_manage_order(callback: CallbackQuery, session: AsyncSession):
     )
 
     builder = InlineKeyboardBuilder()
-    
-    # Логика кнопок в зависимости от текущего статуса
     if order.status == OrderStatus.COOKING:
         builder.button(text="✅ Заказ готов (К выдаче)", callback_data=f"admin_set_ready_{order.id}")
     elif order.status == OrderStatus.READY:
@@ -257,10 +242,7 @@ async def admin_manage_order(callback: CallbackQuery, session: AsyncSession):
     
     await callback.message.edit_text(text, reply_markup=builder.as_markup(), parse_mode="HTML")
 
-
-# ==========================================
-# 8. СМЕНА СТАТУСОВ (Готов / Завершен)
-# ==========================================
+# 8. СМЕНА СТАТУСОВ
 @router.callback_query(F.data.startswith("admin_set_ready_"))
 async def admin_set_ready(callback: CallbackQuery, session: AsyncSession, bot: Bot):
     order_id = int(callback.data.split("_")[3])
@@ -270,11 +252,12 @@ async def admin_set_ready(callback: CallbackQuery, session: AsyncSession, bot: B
     await session.commit()
     
     await callback.answer("Статус изменен на 'Готов'")
-    await callback.message.edit_text(f"✅ Заказ №{order_id} готов к выдаче. Клиент уведомлен.")
+    await callback.message.edit_text(f"✅ Заказ №{order_id} готов. Клиент уведомлен.")
     
     await bot.send_message(
         order.user.tg_id, 
-        f"🎉 Отличные новости! Ваш заказ №{order.id} готов. Ждем вас за самовывозом!"
+        f"🎉 Ваш заказ №{order.id} готов! Ждем вас за самовывозом.\n🔑 Код выдачи: <b>{order.pickup_code}</b>", 
+        parse_mode="HTML"
     )
 
 @router.callback_query(F.data.startswith("admin_set_completed_"))
@@ -286,17 +269,11 @@ async def admin_set_completed(callback: CallbackQuery, session: AsyncSession, bo
     await session.commit()
     
     await callback.answer("Заказ завершен")
-    await callback.message.edit_text(f"🏁 Заказ №{order_id} завершен и выдан.")
+    await callback.message.edit_text(f"🏁 Заказ №{order_id} завершен.")
     
-    await bot.send_message(
-        order.user.tg_id, 
-        f"✨ Спасибо за заказ! Будем рады видеть вас снова. Заказ №{order.id} завершен."
-    )
+    await bot.send_message(order.user.tg_id, f"✨ Спасибо за заказ! Будем рады видеть вас снова.")
 
-
-# ==========================================
-# 9. ВСПОМОГАТЕЛЬНЫЕ КНОПКИ
-# ==========================================
+# 9. ВСПОМОГАТЕЛЬНЫЕ
 @router.callback_query(F.data == "close_admin_msg")
 async def close_admin_msg(callback: CallbackQuery):
     await callback.message.delete()
