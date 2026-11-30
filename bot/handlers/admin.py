@@ -140,6 +140,9 @@ async def admin_confirm_payment(callback: CallbackQuery, session: AsyncSession, 
     
     order.status = OrderStatus.COOKING
     await session.commit()
+
+    from bot.scheduler import schedule_order_reminder
+    schedule_order_reminder(bot, order.id, order.desired_date)
     
     await callback.message.edit_text(f"✅ Оплата по заказу №{order_id} подтверждена.")
     await callback.answer()
@@ -162,6 +165,9 @@ async def admin_cancel_order(callback: CallbackQuery, session: AsyncSession, bot
 
     order.status = OrderStatus.CANCELLED
     await session.commit()
+
+    from bot.scheduler import remove_order_reminder
+    remove_order_reminder(order_id) # <-- Удаляем задачу
     
     await callback.message.edit_text(f"❌ Заказ №{order.id} отменен вами.")
     
@@ -267,6 +273,9 @@ async def admin_set_completed(callback: CallbackQuery, session: AsyncSession, bo
     
     order.status = OrderStatus.COMPLETED
     await session.commit()
+
+    from bot.scheduler import remove_order_reminder
+    remove_order_reminder(order_id) # <-- Удаляем задачу
     
     await callback.answer("Заказ завершен")
     await callback.message.edit_text(f"🏁 Заказ №{order_id} завершен.")

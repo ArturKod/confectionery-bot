@@ -16,6 +16,7 @@ from bot.keyboards.inline import get_product_keyboard
 from bot.keyboards.reply import get_main_menu
 from bot.handlers import order as order_handlers
 from bot.handlers import client_orders, admin
+from bot.scheduler import scheduler
 
 logging.basicConfig(level=logging.INFO)
 
@@ -87,7 +88,11 @@ async def cmd_catalog(message: Message, session):
 
 async def main():
     print("Бот запускается...")
-    await dp.start_polling(bot)
+    scheduler.start()
+    try:
+        await dp.start_polling(bot)
+    finally:
+        scheduler.shutdown()
 
 if __name__ == "__main__":
     asyncio.run(main())
