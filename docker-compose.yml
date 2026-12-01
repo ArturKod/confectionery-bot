@@ -1,5 +1,5 @@
 services:
-  postgres:
+  db:
     image: postgres:16-alpine
     container_name: confectionery_postgres
     environment:
@@ -28,6 +28,22 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  bot:
+    build: .
+    container_name: confectionery_bot
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      # Переопределяем переменные для работы внутри Docker-сети
+      - DATABASE_URL=postgresql+asyncpg://confectioner:secret_password@db:5432/confectionery_db
+      - REDIS_URL=redis://redis:6379/0
 
 volumes:
   postgres_data:
