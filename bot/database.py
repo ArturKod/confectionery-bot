@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 env_path = Path(__file__).resolve().parent.parent / ".env"
 
 # 2. Принудительно загружаем его, перезаписывая системные переменные (override=True)
-load_dotenv(dotenv_path=env_path, override=True)
+load_dotenv(dotenv_path=env_path, override=False)
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 

@@ -273,14 +273,36 @@ async def admin_set_completed(callback: CallbackQuery, session: AsyncSession, bo
     
     order.status = OrderStatus.COMPLETED
     await session.commit()
-
+    
+    # Удаляем напоминание, если оно было
     from bot.scheduler import remove_order_reminder
-    remove_order_reminder(order_id) # <-- Удаляем задачу
+    remove_order_reminder(order_id)
     
     await callback.answer("Заказ завершен")
     await callback.message.edit_text(f"🏁 Заказ №{order_id} завершен.")
     
-    await bot.send_message(order.user.tg_id, f"✨ Спасибо за заказ! Будем рады видеть вас снова.")
+    # --- ПРОСЬБА ОБ ОТЗЫВЕ ---
+    # Создаем кнопку со ссылкой (URL-кнопка)
+    builder = InlineKeyboardBuilder()
+    # ВАЖНО: Замените ссылку ниже на вашу реальную ссылку Яндекс Карт, когда она появится
+    builder.button(
+        text="⭐ Оценить нас на Яндекс Картах", 
+        url="https://yandex.ru/maps" 
+    )
+    builder.adjust(1)
+    
+    review_text = (
+        f"✨ <b>Спасибо, что выбрали нас!</b>\n\n"
+        f"Нам очень важно ваше мнение. Пожалуйста, уделите минуту и оставьте отзыв о нашем торте на Яндекс Картах. Это очень помогает нам становиться лучше! 🙏\n\n"
+        f"Ждем вас снова!"
+    )
+    
+    await bot.send_message(
+        order.user.tg_id, 
+        review_text, 
+        reply_markup=builder.as_markup(), 
+        parse_mode="HTML"
+    )
 
 # 9. ВСПОМОГАТЕЛЬНЫЕ
 @router.callback_query(F.data == "close_admin_msg")
